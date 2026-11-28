@@ -4,9 +4,12 @@ import path from "node:path"
 import { Plugin } from "@opencode/plugin"
 import { Retc } from "./rpc.ts"
 
-const DEFAULT_MODEL = "zhipuai/glm-4.6v"
+const DEFAULT_MODEL = "zhipuai/glm-5.3-flash"
+const ZHIPU_FALLBACKS = ["glm-5.3-flashx", "glm-5.3-flash"]
+const RETIRED_MODELS = ["zhipuai/glm-4.6v", "zhipuai/glm-4.5-air"]
 const AUTH = path.join(os.homedir(), ".local", "share", "opencode", "auth.json")
 const ZHIPU = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+const RETRY_MS = 800
 const SYSTEM = [
   "You translate an AI coding assistant's private reasoning into Simplified Chinese.",
   "Output only the Chinese translation, with no preamble or notes.",
@@ -70,60 +73,110 @@ function clean(text: string) {
   return out.trimStart()
 }
 
-async function zhipuTranslate(model: string, text: string, onDelta: (text: string) => void) {
-  const key = zhipuKey()
-  if (!key) throw new Error("缺少 zhipuai API key")
-  const res = await fetch(ZHIPU, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model,
-      temperature: 0,
-      stream: true,
-      thinking: { type: "disabled" },
-      messages: [
-        { role: "system", content: SYSTEM },
-        { role: "user", content: text },
-      ],
-    }),
-    signal: AbortSignal.timeout(45000),
-  })
-  if (!res.ok) throw new Error(`zhipuai HTTP ${res.status}`)
-  if (!res.body) throw new Error("zhipuai 无响应体")
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ""
-  let out = ""
-  let last = 0
-  while (true) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    let index = buffer.indexOf("\n")
-    while (index >= 0) {
-      const line = buffer.slice(0, index).trim()
-      buffer = buffer.slice(index + 1)
-      if (line.startsWith("data:")) {
-        const payload = line.slice(5).trim()
-        if (payload && payload !== "[DONE]") {
-          try {
-            const json = JSON.parse(payload)
-            const delta = json?.choices?.[0]?.delta?.content
-            if (typeof delta === "string" && delta) {
-              out += delta
-              const now = Date.now()
-              if (now - last >= 120) {
-                last = now
-                onDelta(clean(out))
-              }
-            }
-          } catch {}
-        }
-      }
-      index = buffer.indexOf("\n")
-    }
+class ZhipuError extends Error {
+  code: string
+
+  constructor(message: string, code = "") {
+    super(message)
+    this.name = "ZhipuError"
+    this.code = code
   }
-  return clean(out)
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+async function zhipuFailure(res: Response) {
+  let code = ""
+  let message = ""
+  try {
+    const body = await res.text()
+    try {
+      const json = JSON.parse(body)
+      const detail = json?.error ?? json
+      const raw = detail?.code
+      code = raw === undefined || raw === null ? "" : String(raw)
+      if (typeof detail?.message === "string") message = detail.message
+    } catch {
+      message = body.slice(0, 200)
+    }
+  } catch {}
+  return { code, message }
+}
+
+export async function zhipuTranslate(model: string, text: string, onDelta: (text: string) => void) {
+  const key = zhipuKey()
+  if (!key) throw new ZhipuError("缺少 zhipuai API key")
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(ZHIPU, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model,
+        temperature: 1,
+        top_p: 0.95,
+        reasoning_effort: "low",
+        stream: true,
+        messages: [
+          { role: "system", content: SYSTEM },
+          { role: "user", content: text },
+        ],
+      }),
+      signal: AbortSignal.timeout(45000),
+    })
+    if (!res.ok) {
+      const info = await zhipuFailure(res)
+      const detail = info.message ? `：${info.message}` : ""
+      if (info.code === "1113") {
+        throw new ZhipuError(`zhipuai 资源包不足（${model}，code 1113）${detail}`, info.code)
+      }
+      if ((res.status === 429 || info.code === "1305") && attempt === 0) {
+        await sleep(RETRY_MS)
+        continue
+      }
+      throw new ZhipuError(`zhipuai HTTP ${res.status}${info.code ? ` code ${info.code}` : ""}${detail}`, info.code)
+    }
+    if (!res.body) throw new ZhipuError("zhipuai 无响应体")
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ""
+    let out = ""
+    let last = 0
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let index = buffer.indexOf("\n")
+      while (index >= 0) {
+        const line = buffer.slice(0, index).trim()
+        buffer = buffer.slice(index + 1)
+        if (line.startsWith("data:")) {
+          const payload = line.slice(5).trim()
+          if (payload && payload !== "[DONE]") {
+            try {
+              const json = JSON.parse(payload)
+              const delta = json?.choices?.[0]?.delta?.content
+              if (typeof delta === "string" && delta) {
+                out += delta
+                const now = Date.now()
+                if (now - last >= 120) {
+                  last = now
+                  onDelta(clean(out))
+                }
+              }
+            } catch {}
+          }
+        }
+        index = buffer.indexOf("\n")
+      }
+    }
+    const zh = clean(out)
+    if (!zh) throw new ZhipuError(`zhipuai ${model} 只返回了思考内容，没有译文`, "empty")
+    return zh
+  }
+}
+
+export function zhipuChain(model: string) {
+  return [model, ...ZHIPU_FALLBACKS.filter((id) => id !== model)]
 }
 
 export default Plugin.define({
@@ -132,7 +185,9 @@ export default Plugin.define({
     let settings = { model: DEFAULT_MODEL }
     try {
       const saved: any = await ctx.storage.get("settings")
-      if (saved && typeof saved.model === "string" && saved.model.includes("/")) settings = { model: saved.model }
+      if (saved && typeof saved.model === "string" && saved.model.includes("/") && !RETIRED_MODELS.includes(saved.model)) {
+        settings = { model: saved.model }
+      }
     } catch {}
 
     const states = new Map<string, State>()
@@ -225,12 +280,17 @@ export default Plugin.define({
     const ask = async (text: string, onDelta: (text: string) => void) => {
       const target = ref()
       if (target.providerID === "zhipuai") {
-        try {
-          return await zhipuTranslate(target.id, text, onDelta)
-        } catch (error) {
-          if (target.id === "glm-4.5-air") throw error
-          return zhipuTranslate("glm-4.5-air", text, onDelta)
+        const chain = zhipuChain(target.id)
+        let last: unknown = new ZhipuError(`zhipuai 没有可用的翻译模型（${target.id}）`)
+        for (const id of chain) {
+          try {
+            return await zhipuTranslate(id, text, onDelta)
+          } catch (error) {
+            last = error
+            onDelta("")
+          }
         }
+        throw last
       }
       const result = await ctx.experimental.generate.text({ model: target, prompt: prompt(text) })
       const out = clean(result.text)

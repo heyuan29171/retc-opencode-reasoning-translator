@@ -34,9 +34,28 @@ npm run build
 
 ## 使用
 
-- 默认翻译模型：`zhipuai/glm-4.6v`；请求失败会自动切到 `zhipuai/glm-4.5-air`
-- 面板右上角的下拉框可以在这两个模型之间切换，选择会保存在插件自己的 storage 里
-- 两者都走直连（读取 `auth.json` 里的 zhipuai key，或环境变量 `ZHIPUAI_API_KEY`），并关闭 thinking；其他 provider 走 OpenCode 的 `generate`
+- 默认翻译模型：`zhipuai/glm-5.3-flash`（1500 万 tokens 资源包，翻译短句足够用）
+- 请求失败会自动回落：目标模型 → `zhipuai/glm-5.3-flashx`（300 万 tokens）→ `zhipuai/glm-5.3-flash`，两个都失败才报错；不再回落 `glm-4.5-air`（新资源包不含该模型，会报 1113）
+- 面板右上角的下拉框可以切换翻译模型，选择会保存在插件自己的 storage 里
+- 直连请求读取 `auth.json` 里的 zhipuai key，或环境变量 `ZHIPUAI_API_KEY`；其他 provider 走 OpenCode 的 `generate`
+
+## 模型与请求参数
+
+GLM-5.3 系列（`glm-5.3-flash`、`glm-5.3-flashx`）**强制思考，不能关闭**：
+
+- 传 `thinking: { type: "disabled" }` 会返回 400、`code 1210`（该模型强制思考，不支持关闭思考，请使用 low/high/max）
+- 因此请求里**不传 `thinking`**，改用 `reasoning_effort: "low"` 把思考压到最低档；翻译是短任务，不需要 `high` / `max`
+- 同时按官方推荐传 `temperature: 1`、`top_p: 0.95`
+
+流式响应会先吐 `delta.reasoning_content`（思考帧）再吐 `delta.content`（译文帧），插件只取 `delta.content`；如果整段只有思考、没有译文，按失败处理（面板显示错误，不会一直转圈）。
+
+错误处理：
+
+| 情况 | 行为 |
+|---|---|
+| HTTP 429 / `code 1305`（并发已满） | 等 800ms 重试一次 |
+| `code 1113`（无可用资源包） | 不重试，直接报「资源包不足」并交给回落链 |
+| 只有 `reasoning_content`、无 `content` | 抛错，面板显示 error |
 
 ## 工作原理
 
