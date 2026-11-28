@@ -50,8 +50,8 @@ export function PanelView(props: { readonly session: MountedSession }) {
   const [showHistory, setShowHistory] = createSignal(false)
   const [partID, setPartID] = createSignal("")
   let body: HTMLDivElement | undefined
+  let select: HTMLSelectElement | undefined
   let stick = true
-  let programmaticUntil = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let pending: Update | undefined
 
@@ -68,11 +68,16 @@ export function PanelView(props: { readonly session: MountedSession }) {
     "--retc-line": String(skin().line),
   })
 
+  const atBottom = () => {
+    if (!body) return true
+    return body.scrollHeight - body.scrollTop - body.clientHeight <= 16
+  }
+
   const pin = () => {
     if (!stick) return
-    programmaticUntil = Date.now() + 150
     requestAnimationFrame(() => {
-      if (body) body.scrollTop = body.scrollHeight
+      if (!stick || !body) return
+      body.scrollTop = body.scrollHeight
     })
   }
 
@@ -144,11 +149,15 @@ export function PanelView(props: { readonly session: MountedSession }) {
   onMount(() => {
     void models()
     const onScroll = () => {
-      if (!body) return
-      if (Date.now() < programmaticUntil) return
-      stick = body.scrollTop + body.clientHeight >= body.scrollHeight - 30
+      stick = atBottom()
+    }
+    const onWheel = (event: WheelEvent) => {
+      // 用户往上滚就立刻停止跟随，别等 scroll 事件，避免刚好被下一次 pin 抢回去。
+      // 内容还没撑满时不需要取消跟随，否则以后内容变长就不自动跟了。
+      if (event.deltaY < 0 && body && body.scrollHeight > body.clientHeight) stick = false
     }
     body?.addEventListener("scroll", onScroll)
+    body?.addEventListener("wheel", onWheel, { passive: true })
     const off = rpc().events.on("reasoning", (event: any) => {
       const data = event.data ?? event
       if (data.sessionID !== props.session.id) return
@@ -164,6 +173,7 @@ export function PanelView(props: { readonly session: MountedSession }) {
     onCleanup(() => {
       off()
       body?.removeEventListener("scroll", onScroll)
+      body?.removeEventListener("wheel", onWheel)
       if (timer) clearTimeout(timer)
     })
   })
@@ -205,6 +215,26 @@ export function PanelView(props: { readonly session: MountedSession }) {
     })
   }
 
+  // 当前保存的模型可能还没出现在 options 里（比如别名模型）。没有对应 option 时
+  // <select> 会自动选中第一项（GLM-4.5），看起来像“自己变回默认模型”了。
+  const knownModel = () => !model() || options().some((item) => item.value === model())
+  const modelLabel = (value: string) => {
+    const hit = options().find((item) => item.value === value)
+    if (hit) return hit.label
+    const cut = value.indexOf("/")
+    return (cut >= 0 ? value.slice(cut + 1) : value) || "当前模型"
+  }
+
+  createEffect(() => {
+    const value = model()
+    options() // 订阅：选项晚于设置到达时重新选中，别让浏览器退回第一项
+    const node = select
+    if (!node) return
+    queueMicrotask(() => {
+      if (node.isConnected && node.value !== value) node.value = value
+    })
+  })
+
   const [showSettings, setShowSettings] = createSignal(false)
   const store = () => ctx.stores.style
   const field = (key: "bg" | "fg" | "border" | "font", value: string) => {
@@ -241,11 +271,11 @@ export function PanelView(props: { readonly session: MountedSession }) {
         <select
           class="retc-select"
           title={model()}
-          value={model()}
+          ref={select}
           onChange={(event) => void change(event.currentTarget.value)}
         >
-          <Show when={options().length === 0}>
-            <option value={model()}>{model() || "默认模型"}</option>
+          <Show when={!knownModel()}>
+            <option value={model()}>{modelLabel(model())}</option>
           </Show>
           {groups().map(([provider, items]) => (
             <optgroup label={provider}>
