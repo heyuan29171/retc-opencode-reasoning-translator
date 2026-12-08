@@ -45,6 +45,7 @@ export function PanelView(props: { readonly session: MountedSession }) {
   const [preview, setPreview] = createSignal("")
   const [status, setStatus] = createSignal("idle")
   const [model, setModel] = createSignal("")
+  const [auto, setAuto] = createSignal(false)
   const [options, setOptions] = createSignal<ModelOption[]>([])
   const [history, setHistory] = createSignal<HistoryEntry[]>([])
   const [showHistory, setShowHistory] = createSignal(false)
@@ -105,7 +106,7 @@ export function PanelView(props: { readonly session: MountedSession }) {
 
   const queue = (update: Update) => {
     pending = update
-    if (update.status !== "live") {
+    if (update.status !== "live" && update.status !== "raw") {
       if (timer) clearTimeout(timer)
       timer = undefined
       apply(update)
@@ -143,6 +144,7 @@ export function PanelView(props: { readonly session: MountedSession }) {
       setOptions(list.sort((a: ModelOption, b: ModelOption) => a.label.localeCompare(b.label)))
       const settings = await rpc().getSettings({})
       if (settings?.model) setModel(settings.model)
+      setAuto(settings?.auto === true)
     } catch {}
   }
 
@@ -197,6 +199,20 @@ export function PanelView(props: { readonly session: MountedSession }) {
     setModel(value)
     try {
       await rpc().setSettings({ model: value })
+    } catch {}
+  }
+
+  const toggleAuto = async () => {
+    const next = !auto()
+    setAuto(next)
+    try {
+      await rpc().setSettings({ auto: next })
+    } catch {}
+  }
+
+  const translateOne = async () => {
+    try {
+      await rpc().translate({ sessionID: props.session.id })
     } catch {}
   }
 
@@ -285,6 +301,19 @@ export function PanelView(props: { readonly session: MountedSession }) {
             </optgroup>
           ))}
         </select>
+        <button
+          class="retc-gear"
+          classList={{ on: auto() }}
+          title={auto() ? "自动翻译已开，点一下改成手动" : "自动翻译已关，点一下恢复每块都翻"}
+          onClick={() => void toggleAuto()}
+        >
+          自动
+        </button>
+        <Show when={!auto()}>
+          <button class="retc-gear" title="翻译最新一块思考" onClick={() => void translateOne()}>
+            译最新
+          </button>
+        </Show>
         <button class="retc-gear" title={showHistory() ? "返回译文" : "历史译文"} onClick={() => setShowHistory(!showHistory())}>
           {showHistory() ? "返回" : "历史"}
         </button>
@@ -310,7 +339,7 @@ export function PanelView(props: { readonly session: MountedSession }) {
         <Show
           when={showHistory()}
           fallback={
-            <Show when={full()} fallback={status() === "live" ? "翻译中…" : "等待思考…"}>
+            <Show when={full()} fallback={status() === "live" ? "翻译中…" : auto() ? "等待思考…" : "等待思考… 出字后点「译最新」"}>
               <Show
                 when={status() === "done"}
                 fallback={<div class="retc-plain">{full()}</div>}

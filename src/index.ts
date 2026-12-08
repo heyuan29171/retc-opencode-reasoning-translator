@@ -22,6 +22,8 @@ type State = {
   partID: string
   text: string
   done: number
+  blockStart: number
+  closed: { start: number; end: number }[]
   zh: string
   preview: string
   busy: boolean
@@ -182,11 +184,15 @@ export function zhipuChain(model: string) {
 export default Plugin.define({
   id: "retc",
   async setup(ctx) {
-    let settings = { model: DEFAULT_MODEL }
+    let settings = { model: DEFAULT_MODEL, auto: false }
     try {
       const saved: any = await ctx.storage.get("settings")
-      if (saved && typeof saved.model === "string" && saved.model.includes("/") && !RETIRED_MODELS.includes(saved.model)) {
-        settings = { model: saved.model }
+      if (saved) {
+        const model =
+          typeof saved.model === "string" && saved.model.includes("/") && !RETIRED_MODELS.includes(saved.model)
+            ? saved.model
+            : DEFAULT_MODEL
+        settings = { model, auto: saved.auto === true }
       }
     } catch {}
 
@@ -239,11 +245,31 @@ export default Plugin.define({
           })),
         }
       },
-      getSettings: async () => ({ model: settings.model }),
+      getSettings: async () => ({ model: settings.model, auto: settings.auto }),
       setSettings: async (input: any) => {
-        settings = { model: input.model }
+        const wasAuto = settings.auto
+        settings = {
+          model: typeof input?.model === "string" && input.model ? input.model : settings.model,
+          auto: typeof input?.auto === "boolean" ? input.auto : settings.auto,
+        }
         await ctx.storage.set("settings", settings)
+        if (wasAuto !== settings.auto) {
+          // 切换模式时把水位对齐，免得自动翻译回头重译手动已经译过的内容。
+          for (const state of states.values()) {
+            if (settings.auto) state.done = state.blockStart
+            else {
+              state.blockStart = state.done
+              state.closed = []
+            }
+            if (state.text.trim()) void (settings.auto ? pump(state) : emit(state, "raw"))
+          }
+        }
         return { ok: true }
+      },
+      translate: async (input: any) => {
+        const state = states.get(input?.sessionID)
+        if (!state) return { ok: false, text: "" }
+        return await translateLatest(state)
       },
       history: async (input: any) => {
         const entries = await loadHistory(input.sessionID)
@@ -252,7 +278,10 @@ export default Plugin.define({
     })
 
     const emit = (state: State, status: string) => {
-      const view = state.zh + (state.preview ? (state.zh ? "\n\n" : "") + state.preview : "")
+      // 手动模式下没人翻译，正文位置先放原文，让面板能看见思考在写什么。
+      const tail = settings.auto ? "" : state.text.slice(state.blockStart)
+      const preview = state.preview || tail
+      const view = state.zh + (preview ? (state.zh ? "\n\n" : "") + preview : "")
       latest.set(state.sessionID, { text: view, status, model: settings.model })
       if (status === "done" && state.zh.trim()) {
         saveEntry(state.sessionID, {
@@ -268,7 +297,7 @@ export default Plugin.define({
           partID: state.partID,
           text: view,
           stable: state.zh,
-          preview: state.preview,
+          preview: preview,
           status,
           model: settings.model,
         })
@@ -347,6 +376,49 @@ export default Plugin.define({
       }
     }
 
+    // 手动模式：只记录块边界，不翻译。边界规则和自动模式一致，所以「最新一块」就是
+    // 正在写的这一段（凑不到 120 字时退回上一块已完成的）。
+    const trackBlocks = (state: State) => {
+      for (;;) {
+        const rest = state.text.slice(state.blockStart)
+        const size = boundary(rest)
+        if (size <= 0) return
+        state.closed = [...state.closed.slice(-4), { start: state.blockStart, end: state.blockStart + size }]
+        state.blockStart += size
+      }
+    }
+
+    const translateLatest = async (state: State) => {
+      if (state.busy) return { ok: false, text: "" }
+      trackBlocks(state)
+      const tail = state.text.slice(state.blockStart)
+      const rich = tail.replace(/\s+/g, "").length >= 30
+      const last = state.closed[state.closed.length - 1]
+      const chunk = rich ? tail : last ? state.text.slice(last.start, last.end) : tail
+      if (!/[A-Za-z\u4e00-\u9fff]{2}/.test(chunk)) return { ok: false, text: "" }
+      const end = state.blockStart + (rich ? tail.length : 0)
+      state.busy = true
+      state.preview = ""
+      emit(state, "live")
+      try {
+        const zh = await ask(chunk, (partial) => {
+          state.preview = partial
+          emit(state, "live")
+        })
+        state.busy = false
+        state.preview = ""
+        if (zh.trim()) state.zh = state.zh ? state.zh + "\n\n" + zh : zh
+        if (rich) state.blockStart = Math.max(state.blockStart, end)
+        emit(state, "raw")
+        return { ok: true, text: zh }
+      } catch {
+        state.busy = false
+        state.preview = ""
+        emit(state, "error")
+        return { ok: false, text: "" }
+      }
+    }
+
     const controller = new AbortController()
     void (async () => {
       try {
@@ -368,6 +440,8 @@ export default Plugin.define({
               partID,
               text: "",
               done: 0,
+              blockStart: 0,
+              closed: [],
               zh: "",
               preview: "",
               busy: false,
@@ -388,10 +462,14 @@ export default Plugin.define({
           state.last = Date.now()
           if (!state.text.trim()) continue
           if (!/[A-Za-z]{3}/.test(state.text)) {
-            if (state.complete) emit(state, "done")
+            if (state.complete) emit(state, settings.auto ? "done" : "raw")
             continue
           }
-          void pump(state)
+          if (settings.auto) void pump(state)
+          else {
+            trackBlocks(state)
+            emit(state, "raw")
+          }
         }
       } catch {}
     })()

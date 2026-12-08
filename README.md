@@ -36,7 +36,9 @@ npm run build
 
 - 默认翻译模型：`zhipuai/glm-5.3-flash`（1500 万 tokens 资源包，翻译短句足够用）
 - 请求失败会自动回落：目标模型 → `zhipuai/glm-5.3-flashx`（300 万 tokens）→ `zhipuai/glm-5.3-flash`，两个都失败才报错；不再回落 `glm-4.5-air`（新资源包不含该模型，会报 1113）
-- 面板右上角的下拉框可以切换翻译模型，选择会保存在插件自己的 storage 里
+- 默认不自动翻译：思考到了面板里先显示英文原文，点「译最新」才翻最新那一块
+- 面板上的「自动」按钮切回逐句翻译：思考一出就按块翻，翻过的留在上面，新写的英文跟在后面；再点一下就回到手动
+- 模型和自动开关都存在插件的 storage 里，重开 OpenCode 还是上次的选择
 - 直连请求读取 `auth.json` 里的 zhipuai key，或环境变量 `ZHIPUAI_API_KEY`；其他 provider 走 OpenCode 的 `generate`
 
 ## 模型与请求参数
@@ -62,8 +64,8 @@ GLM-5.3 系列（`glm-5.3-flash`、`glm-5.3-flashx`）**强制思考，不能关
 ```
 server 部分（@opencode/plugin）
   session.reasoning.started / delta / ended
-    → 按句切块（≥120 字符）
-    → ctx.experimental.generate.text() 逐块翻译
+    → 自动模式：按句切块（≥120 字符），逐块翻译
+    → 手动模式：只记最新一块的边界，等面板上的「译最新」
     → RPC 事件 reasoning 推给 GUI
 
 GUI 部分（./gui-experimental，Vite 打包）

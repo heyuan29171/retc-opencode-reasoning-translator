@@ -1,6 +1,6 @@
 {
   "name": "retc-opencode-reasoning-translator",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "OpenCode Desktop GUI plugin: live Simplified Chinese translation of the model's English reasoning in a side panel (retc = reasoning english to chinese).",
   "type": "module",
   "license": "MIT",

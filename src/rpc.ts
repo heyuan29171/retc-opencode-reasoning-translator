@@ -56,22 +56,35 @@ export const Retc = Rpc.define({
       },
       output: {
         type: "object",
-        properties: { model: { type: "string" } },
-        required: ["model"],
+        properties: { model: { type: "string" }, auto: { type: "boolean" } },
+        required: ["model", "auto"],
         additionalProperties: false,
       },
     },
     setSettings: {
       input: {
         type: "object",
-        properties: { model: { type: "string" } },
-        required: ["model"],
+        properties: { model: { type: "string" }, auto: { type: "boolean" } },
         additionalProperties: false,
       },
       output: {
         type: "object",
         properties: { ok: { type: "boolean" } },
         required: ["ok"],
+        additionalProperties: false,
+      },
+    },
+    translate: {
+      input: {
+        type: "object",
+        properties: { sessionID: { type: "string" } },
+        required: ["sessionID"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { ok: { type: "boolean" }, text: { type: "string" } },
+        required: ["ok", "text"],
         additionalProperties: false,
       },
     },

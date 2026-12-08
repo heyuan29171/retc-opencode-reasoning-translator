@@ -50,6 +50,10 @@
   background: #8b1a1a;
 }
 
+.retc-dot[data-status="raw"] {
+  background: #5b5b8a;
+}
+
 @keyframes retc-pulse {
   50% {
     opacity: 0.3;
@@ -269,6 +273,12 @@
 
 .retc-gear:hover {
   border-color: var(--retc-fg, #141414);
+}
+
+.retc-gear.on {
+  background: color-mix(in srgb, var(--retc-bg, #9a9a9a) 68%, var(--retc-fg, #141414));
+  border-color: var(--retc-fg, #141414);
+  font-weight: 600;
 }
 
 .retc-history {
