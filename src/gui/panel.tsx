@@ -45,6 +45,11 @@ export function PanelView(props: { readonly session: MountedSession }) {
   const [preview, setPreview] = createSignal("")
   const [status, setStatus] = createSignal("idle")
   const [model, setModel] = createSignal("")
+  const [actual, setActual] = createSignal("")
+  const [info, setInfo] = createSignal("")
+  const [fallback, setFallback] = createSignal("")
+  const [glossary, setGlossary] = createSignal("")
+  const [message, setMessage] = createSignal("")
   const [auto, setAuto] = createSignal(false)
   const [options, setOptions] = createSignal<ModelOption[]>([])
   const [history, setHistory] = createSignal<HistoryEntry[]>([])
@@ -93,7 +98,7 @@ export function PanelView(props: { readonly session: MountedSession }) {
     }
     if (update.partID) setPartID(update.partID)
     setStatus(update.status)
-    if (update.model) setModel(update.model)
+    setActual(update.model ?? "")
     if (update.status === "done" && update.text.trim() && update.partID) {
       const id = update.partID
       setHistory((prev) => [
@@ -144,6 +149,8 @@ export function PanelView(props: { readonly session: MountedSession }) {
       setOptions(list.sort((a: ModelOption, b: ModelOption) => a.label.localeCompare(b.label)))
       const settings = await rpc().getSettings({})
       if (settings?.model) setModel(settings.model)
+      setFallback(settings?.fallback ?? "")
+      setGlossary(settings?.glossary ?? "")
       setAuto(settings?.auto === true)
     } catch {}
   }
@@ -163,6 +170,7 @@ export function PanelView(props: { readonly session: MountedSession }) {
     const off = rpc().events.on("reasoning", (event: any) => {
       const data = event.data ?? event
       if (data.sessionID !== props.session.id) return
+      setInfo(data.info ?? "")
       queue({
         text: data.text ?? "",
         stable: data.stable,
@@ -321,12 +329,21 @@ export function PanelView(props: { readonly session: MountedSession }) {
           ⚙
         </button>
       </div>
+      <Show when={info()}><small>{actual()} · {info()}</small></Show>
       <Show when={showSettings()}>
         <div class="retc-settings">
           <div class="retc-settings-row">
             <ui.Button onClick={() => preset("light")}>浅灰</ui.Button>
             <ui.Button onClick={() => preset("dark")}>深灰</ui.Button>
           </div>
+          <Field label="智谱备用模型（逗号分隔）" value={fallback()} onInput={setFallback} />
+          <Field label="术语表（随请求发送，请勿填隐私）" value={glossary()} onInput={setGlossary} />
+          <ui.Button onClick={async () => {
+            try {
+              await rpc().setSettings({fallback:fallback(), glossary:glossary()})
+              setMessage("已保存")
+            } catch { setMessage("保存失败") }
+          }}>保存翻译设置</ui.Button><small>{message()}</small>
           <Field label="背景色" value={skin().bg} onInput={(value) => field("bg", value)} />
           <Field label="文字色" value={skin().fg} onInput={(value) => field("fg", value)} />
           <Field label="边框色" value={skin().border} onInput={(value) => field("border", value)} />

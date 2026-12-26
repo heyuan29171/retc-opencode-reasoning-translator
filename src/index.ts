@@ -18,6 +18,8 @@ const SYSTEM = [
 ].join("\n")
 
 type State = {
+  actual?: string
+  info?: string
   sessionID: string
   partID: string
   text: string
@@ -105,10 +107,12 @@ async function zhipuFailure(res: Response) {
   return { code, message }
 }
 
-export async function zhipuTranslate(model: string, text: string, onDelta: (text: string) => void) {
+export async function zhipuTranslate(model: string, text: string, onDelta: (text: string) => void,
+  system = SYSTEM, stats = { calls: 0, tokens: 0, known: false }) {
   const key = zhipuKey()
   if (!key) throw new ZhipuError("缺少 zhipuai API key")
   for (let attempt = 0; ; attempt++) {
+    stats.calls++
     const res = await fetch(ZHIPU, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
@@ -119,7 +123,7 @@ export async function zhipuTranslate(model: string, text: string, onDelta: (text
         reasoning_effort: "low",
         stream: true,
         messages: [
-          { role: "system", content: SYSTEM },
+          { role: "system", content: system },
           { role: "user", content: text },
         ],
       }),
@@ -156,6 +160,10 @@ export async function zhipuTranslate(model: string, text: string, onDelta: (text
           if (payload && payload !== "[DONE]") {
             try {
               const json = JSON.parse(payload)
+              if (Number.isSafeInteger(json?.usage?.total_tokens)) {
+                stats.tokens = json.usage.total_tokens
+                stats.known = true
+              }
               const delta = json?.choices?.[0]?.delta?.content
               if (typeof delta === "string" && delta) {
                 out += delta
@@ -184,7 +192,7 @@ export function zhipuChain(model: string) {
 export default Plugin.define({
   id: "retc",
   async setup(ctx) {
-    let settings = { model: DEFAULT_MODEL, auto: false }
+    let settings = { model: DEFAULT_MODEL, auto: false, fallback: ZHIPU_FALLBACKS.join(","), glossary: "" }
     try {
       const saved: any = await ctx.storage.get("settings")
       if (saved) {
@@ -192,7 +200,9 @@ export default Plugin.define({
           typeof saved.model === "string" && saved.model.includes("/") && !RETIRED_MODELS.includes(saved.model)
             ? saved.model
             : DEFAULT_MODEL
-        settings = { model, auto: saved.auto === true }
+        settings = { model, auto: saved.auto === true,
+          fallback: typeof saved.fallback === "string" ? saved.fallback : settings.fallback,
+          glossary: typeof saved.glossary === "string" ? saved.glossary : "" }
       }
     } catch {}
 
@@ -245,10 +255,12 @@ export default Plugin.define({
           })),
         }
       },
-      getSettings: async () => ({ model: settings.model, auto: settings.auto }),
+      getSettings: async () => ({ ...settings }),
       setSettings: async (input: any) => {
         const wasAuto = settings.auto
         settings = {
+          fallback: typeof input.fallback === "string" ? input.fallback.slice(0,300) : settings.fallback,
+          glossary: typeof input.glossary === "string" ? input.glossary.slice(0,1500) : settings.glossary,
           model: typeof input?.model === "string" && input.model ? input.model : settings.model,
           auto: typeof input?.auto === "boolean" ? input.auto : settings.auto,
         }
@@ -282,13 +294,13 @@ export default Plugin.define({
       const tail = settings.auto ? "" : state.text.slice(state.blockStart)
       const preview = state.preview || tail
       const view = state.zh + (preview ? (state.zh ? "\n\n" : "") + preview : "")
-      latest.set(state.sessionID, { text: view, status, model: settings.model })
+      latest.set(state.sessionID, { text: view, status, model: state.actual || settings.model })
       if (status === "done" && state.zh.trim()) {
         saveEntry(state.sessionID, {
           id: state.partID,
           at: Date.now(),
           text: state.zh,
-          model: settings.model,
+          model: state.actual || settings.model,
         })
       }
       void reg.events
@@ -298,33 +310,63 @@ export default Plugin.define({
           text: view,
           stable: state.zh,
           preview: preview,
+          info: state.info || "",
           status,
-          model: settings.model,
+          model: state.actual || settings.model,
         })
         .catch(() => {})
     }
 
-    const prompt = (text: string) => [SYSTEM, "", "Text:", text].join("\n")
-
-    const ask = async (text: string, onDelta: (text: string) => void) => {
+    const cache = new Map<string, {text: string; model: string}>()
+    const ask = async (state: State, text: string, onDelta: (text: string) => void) => {
+      const config = settings
       const target = ref()
+      const key = JSON.stringify([state.sessionID, config.model, config.fallback, config.glossary, text.trim()])
+      const hit = cache.get(key)
+      if (hit) {
+        state.actual = hit.model
+        state.info = "\u7f13\u5b58\u547d\u4e2d \u00b7 0 \u8bf7\u6c42"
+        return hit.text
+      }
+      const system = SYSTEM + (config.glossary.trim() ? "\nTerminology:\n" + config.glossary : "")
+      const start = Date.now()
+      const stats = { calls: 0, tokens: 0, known: false }
+      const errors: string[] = []
+      const finish = (out: string, model: string) => {
+        if (!out.trim()) throw new Error("Empty translation")
+        state.actual = model
+        state.info = [errors.length ? "\u56de\u9000 " + errors.join(", ") : "",
+          stats.calls + " \u8bf7\u6c42", (Date.now()-start) + " ms",
+          stats.known ? stats.tokens + " tokens" : "\u7528\u91cf\u672a\u8fd4\u56de"].filter(Boolean).join(" \u00b7 ")
+        if (cache.size >= 64) cache.delete(cache.keys().next().value!)
+        cache.set(key, {text: out, model})
+        return out
+      }
       if (target.providerID === "zhipuai") {
-        const chain = zhipuChain(target.id)
-        let last: unknown = new ZhipuError(`zhipuai 没有可用的翻译模型（${target.id}）`)
+        const chain = [...new Set([target.id,...config.fallback.split(",").map(x=>x.trim())
+          .filter(x=>/^[\w.-]+$/.test(x)).slice(0,5)])]
+        let last: unknown
         for (const id of chain) {
           try {
-            return await zhipuTranslate(id, text, onDelta)
+            const out = await zhipuTranslate(id, text, onDelta, system, stats)
+            return finish(out, "zhipuai/" + id)
           } catch (error) {
             last = error
+            errors.push(id + " " + (error instanceof ZhipuError && /^\d+$/.test(error.code) ? error.code : "\u8bf7\u6c42\u5931\u8d25"))
+            state.info = errors.join(", ")
             onDelta("")
           }
         }
         throw last
       }
-      const result = await ctx.experimental.generate.text({ model: target, prompt: prompt(text) })
+      stats.calls++
+      const result = await ctx.experimental.generate.text({ model: target, prompt: [system,"","Text:",text].join("\n") })
+      const usage = (result as any).usage
+      const total = usage?.totalTokens ?? usage?.total_tokens
+      if (Number.isSafeInteger(total)) { stats.tokens = total; stats.known = true }
       const out = clean(result.text)
       onDelta(out)
-      return out
+      return finish(out, config.model)
     }
 
     const schedule = (state: State) => {
@@ -359,7 +401,7 @@ export default Plugin.define({
       state.preview = ""
       emit(state, "live")
       try {
-        const zh = await ask(chunk, (partial) => {
+        const zh = await ask(state, chunk, (partial) => {
           state.preview = partial
           emit(state, "live")
         })
@@ -401,7 +443,7 @@ export default Plugin.define({
       state.preview = ""
       emit(state, "live")
       try {
-        const zh = await ask(chunk, (partial) => {
+        const zh = await ask(state, chunk, (partial) => {
           state.preview = partial
           emit(state, "live")
         })
@@ -433,7 +475,7 @@ export default Plugin.define({
           let state = states.get(sid)
           if (!state || state.partID !== partID) {
             if (state && state.zh.trim()) {
-              saveEntry(sid, { id: state.partID, at: Date.now(), text: state.zh, model: settings.model })
+              saveEntry(sid, { id: state.partID, at: Date.now(), text: state.zh, model: state.actual || settings.model })
             }
             state = {
               sessionID: sid,
@@ -477,7 +519,7 @@ export default Plugin.define({
     return () => {
       for (const state of states.values()) {
         if (state.zh.trim()) {
-          saveEntry(state.sessionID, { id: state.partID, at: Date.now(), text: state.zh, model: settings.model })
+          saveEntry(state.sessionID, { id: state.partID, at: Date.now(), text: state.zh, model: state.actual || settings.model })
         }
       }
       controller.abort()

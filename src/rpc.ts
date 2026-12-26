@@ -56,7 +56,7 @@ export const Retc = Rpc.define({
       },
       output: {
         type: "object",
-        properties: { model: { type: "string" }, auto: { type: "boolean" } },
+        properties: { model: { type: "string" }, auto: { type: "boolean" }, fallback: { type: "string" }, glossary: { type: "string" } },
         required: ["model", "auto"],
         additionalProperties: false,
       },
@@ -64,7 +64,7 @@ export const Retc = Rpc.define({
     setSettings: {
       input: {
         type: "object",
-        properties: { model: { type: "string" }, auto: { type: "boolean" } },
+        properties: { model: { type: "string" }, auto: { type: "boolean" }, fallback: { type: "string" }, glossary: { type: "string" } },
         additionalProperties: false,
       },
       output: {
@@ -128,6 +128,7 @@ export const Retc = Rpc.define({
           text: { type: "string" },
           stable: { type: "string" },
           preview: { type: "string" },
+          info: { type: "string" },
           status: { type: "string" },
           model: { type: "string" },
         },
