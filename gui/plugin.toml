@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "retc"
+name = "RETC"
+version = "0.4.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Translate visible reasoning into Simplified Chinese in the session sidebar."
+capabilities = ["server-rpc"]

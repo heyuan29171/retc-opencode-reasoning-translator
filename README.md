@@ -1,103 +1,52 @@
-# retc — reasoning english to chinese
+# RETC · OpenCode 桌面翻译
 
-OpenCode **Desktop** 的 GUI 插件：把模型的**英文思考过程（reasoning）**实时翻译成简体中文，显示在会话右侧的独立面板里。
+RETC 把 OpenCode 在会话中提供的英文思考段翻译成简体中文。译文放在侧栏，插件不会把译文追加到会话。模型没有提供可见的 `reasoning` 文本时，面板会等待下一段。
 
-- 侧栏面板「思考译文」，灰色背景 + 黑色文字，和正文明显分开
-- 边思考边翻译：服务端订阅 `session.reasoning.*` 事件，按句切块翻译后推给面板
-- 面板顶部可切换翻译模型（列出所有已配置模型）
-- **完全不写会话消息**：零上下文占用，压缩/摘要也不会有残留
-- 不弹额外窗口，不修改 OpenCode 本体
+## 选择版本
 
-## 环境要求
+| 桌面客户端 | 适用版本 |
+| --- | --- |
+| OpenCode Desktop 2.6.7，Rune 界面 | 本版 v0.4.0，使用 `gui/plugin.toml`，契约 1.22 |
+| OpenCode Desktop 2.3.0，旧 Electron 界面 | [v0.3.0](https://github.com/heyuan29171/retc-opencode-reasoning-translator/releases/tag/v0.3.0)，旧版构建说明见该标签 |
+| 终端 | [RETC TUI](https://github.com/heyuan29171/retc-opencode-tui-translator) |
 
-- OpenCode **Desktop 2.2.0+**（桌面插件 API；在 2.3.0 上开发）
-- Node.js 22+（只用于构建 GUI 包）
+OpenCode 已更换桌面插件接口，Rune 无法加载旧版的 `.cjs`。详见[官方 GUI 文档](https://opencode.ai/docs/build/plugins/gui/)。其他桌面版本请先核对插件契约。
 
 ## 安装
 
-```powershell
-git clone https://github.com/heyuan29171/retc-opencode-reasoning-translator.git
-cd retc-opencode-reasoning-translator
-npm install
-npm run build
-```
+1. 从 [Releases](https://github.com/heyuan29171/retc-opencode-reasoning-translator/releases) 下载 `retc-gui.zip`，解压到固定目录。目录中应有 `package.json`、`src` 和 `gui`。
+2. 打开 `~/.config/opencode/opencode.json`，在现有 `plugins` 数组中加上解压目录的绝对路径。Windows 路径可以用正斜杠。若已有旧版路径，请替换它，避免同时加载两份。
+3. 完全退出并重新启动 OpenCode Desktop。确认插件来源后，允许 RETC 调用服务端插件接口。实际申请的权限是 `server-rpc`。
+4. 进入会话，在命令面板中选择「RETC · 思考译文」，也可输入 `/retc`。若侧栏未显示，请在「设置 → 扩展 → 插件」确认 RETC 已启用，并切回本地服务器。
 
-在 `~/.config/opencode/opencode.json` 里加：
+配置示例
 
 ```json
 {
-  "plugins": ["<absolute-path-to-retc>"]
+  "plugins": ["D:/tools/retc-gui"]
 }
 ```
 
-**完全退出并重新打开 OpenCode Desktop**。进入会话后，右侧面板会多一个「思考译文」标签；也可以从侧栏 `+` 菜单或命令面板 `retc: 思考译文` 打开。
+## 翻译与隐私
 
-## 使用
+- 第一次使用默认手动翻译。先进入「设置」选定有权处理本项目资料的模型，再点「译最新」。重复翻译相同段落时，缓存命中不会再发送请求，也不会重复追加译文。
+- 使用「保存并开启自动翻译」后，插件会自动处理本地服务随后收到的各会话思考段。关闭侧栏不会关闭自动翻译。要恢复手动选择，请在「设置」中关闭自动翻译。开启时不会重放此前的会话。
+- 「停止」会取消当前段落的请求和备用尝试。已经发出的内容无法撤回。自动模式下，下一段仍会正常翻译。
+- 原文和自填术语会发给所选模型。原文可能包含项目细节或个人资料，服务商也可能计费。敏感项目请先核对服务商的处理范围和费用。
+- 每个会话在本地插件存储中最多保留 50 条译文。会话删除事件到达时，插件会清理对应记录。内存缓存最多保留 64 条，按会话、模型、备用设置和术语隔离，重启后清空。
 
-- 默认翻译模型：`zhipuai/glm-5.3-flash`
-- 智谱请求失败后，按设置中的备用顺序重试。清空列表即可关闭回退。
-- 默认不自动翻译：思考到了面板里先显示英文原文，点「译最新」才翻最新那一块
-- 面板上的「自动」按钮切回逐句翻译：思考一出就按块翻，翻过的留在上面，新写的英文跟在后面；再点一下就回到手动
-- 模型和自动开关都存在插件的 storage 里，重开 OpenCode 还是上次的选择
-- 直连请求读取 `auth.json` 里的 zhipuai key，或环境变量 `ZHIPUAI_API_KEY`；其他 provider 走 OpenCode 的 `generate`
+## 模型与排错
 
-## 模型与请求参数
+默认模型为 `zhipuai/glm-5.3-flash`。选择智谱时，插件从 `ZHIPUAI_API_KEY` 或本机 OpenCode 的 `auth.json` 读取凭据，直接调用智谱。备用模型用英文逗号分隔，清空列表后不再尝试其他模型。其他服务商走 OpenCode 的 `experimental.generate.text`。
 
-GLM-5.3 系列（`glm-5.3-flash`、`glm-5.3-flashx`）**强制思考，不能关闭**：
+若服务商返回限流错误，智谱接口会等待 800 毫秒后再试一次。错误码 1113 表示缺少可用资源包。没有可用译文时，请核对模型和额度。侧栏显示实际模型、请求次数和耗时，服务商返回用量时才显示 Token 数。
 
-- 传 `thinking: { type: "disabled" }` 会返回 400、`code 1210`（该模型强制思考，不支持关闭思考，请使用 low/high/max）
-- 因此请求里**不传 `thinking`**，改用 `reasoning_effort: "low"` 把思考压到最低档；翻译是短任务，不需要 `high` / `max`
-- 同时按官方推荐传 `temperature: 1`、`top_p: 0.95`
+## 开发与验证
 
-流式响应会先吐 `delta.reasoning_content`（思考帧）再吐 `delta.content`（译文帧），插件只取 `delta.content`；如果整段只有思考、没有译文，按失败处理（面板显示错误，不会一直转圈）。
+使用 Node.js 22.13 或更高版本。在仓库目录中运行 `npm ci --ignore-scripts` 和 `npm run build`。测试使用虚构会话、模拟接口，覆盖手动与自动切换、跨会话隔离、旧响应丢弃、停止、尾帧、术语和回退。Rune 直接读取 TypeScript，无需打包前端。仓库中的旧 SolidJS 界面只供对照，发行包不含这些文件。
 
-错误处理：
-
-| 情况 | 行为 |
-|---|---|
-| HTTP 429 / `code 1305`（并发已满） | 等 800ms 重试一次 |
-| `code 1113`（无可用资源包） | 不重试，直接报「资源包不足」并交给回落链 |
-| 只有 `reasoning_content`、无 `content` | 抛错，面板显示 error |
-
-## 工作原理
-
-```
-server 部分（@opencode/plugin）
-  session.reasoning.started / delta / ended
-    → 自动模式：按句切块（≥120 字符），逐块翻译
-    → 手动模式：只记最新一块的边界，等面板上的「译最新」
-    → RPC 事件 reasoning 推给 GUI
-
-GUI 部分（./gui-experimental，Vite 打包）
-  Panel（侧栏）+ Style（灰色主题 CSS）
-    → 订阅 RPC 事件，按 session 过滤
-    → 流式渲染，自动滚动
-```
-
-整个流程只读事件，不写消息、不碰会话内容。
-
-## 开发
-
-```powershell
-npm run watch
-npm run typecheck
-```
-
-- GUI 改动：本地目录的 `./gui-experimental` 重新构建后，Desktop 会重新加载 GUI
-- server 改动：需要重启 OpenCode Desktop
-
-## 排错
-
-- 插件没加载：看 OpenCode 日志里的 `loading plugin` / `failed to load plugin`
-- 面板没有译文：确认当前模型会产出 reasoning；确认 provider 有可用额度
-- GUI 改完没生效：重新 `npm run build`，必要时重启 Desktop
+Windows 上用 2.6.7 的官方桌面程序验证了面板和命令注册，用同版服务端验证了插件清单、设置、模型、历史、快照、停止和空会话翻译接口。未使用真实密钥或付费模型。
 
 ## License
 
 MIT
-
-## 翻译记录与用量
-
-在齿轮菜单中填写智谱备用模型和术语表，点保存翻译设置。术语表和待译文本会随请求发给所选模型，请勿填写隐私信息。请在服务商控制台确认可用模型与额度。
-面板显示最近一段实际使用的模型、回退原因、请求次数和耗时。仅当接口返回用量时显示 Token 数。内存缓存按会话、模型和术语设置隔离，最多保留 64 条，重启后清空。
-构建环境为 Node 22 与 @opencode/plugin 2.3.0。桌面客户端的界面兼容性仍需实测。

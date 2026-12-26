@@ -1,6 +1,6 @@
 {
   "name": "retc-opencode-reasoning-translator",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "OpenCode Desktop GUI plugin: live Simplified Chinese translation of the model's English reasoning in a side panel (retc = reasoning english to chinese).",
   "type": "module",
   "license": "MIT",
@@ -28,31 +28,30 @@
   "exports": {
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
-    "src",
-    "dist",
+    "src/index.ts",
+    "src/rpc.ts",
+    "gui",
+    "examples",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "vite build",
-    "watch": "vite build --watch",
-    "typecheck": "tsc --noEmit"
+    "build": "npm run typecheck && npm test",
+    "watch": "tsc -w -p gui",
+    "test": "node --test tests/*.mjs",
+    "typecheck": "tsc --noEmit && tsc -p gui"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
-    "@opencode/plugin": "^2.3.0",
-    "@rollup/rollup-win32-x64-msvc": "^4.68.3"
+    "@opencode/plugin": "2.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "solid-js": "^1.9.0",
-    "typescript": "^5.9.0",
-    "vite": "^7.0.0",
-    "vite-plugin-solid": "^2.11.0"
+    "typescript": "^5.9.0"
   }
 }
