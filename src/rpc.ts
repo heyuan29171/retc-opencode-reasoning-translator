@@ -134,6 +134,14 @@ export const Retc = Rpc.define({
     },
   },
   events: {
+    mode: {
+      schema: {
+        type: "object",
+        properties: { auto: { type: "boolean" }, model: { type: "string" } },
+        required: ["auto", "model"],
+        additionalProperties: false,
+      },
+    },
     reasoning: {
       schema: {
         type: "object",

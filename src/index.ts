@@ -295,7 +295,12 @@ export default Plugin.define({
         await ctx.storage.set("settings", next)
         if (settings.model === next.model && settings.auto === next.auto &&
           settings.glossary === next.glossary && settings.fallback === next.fallback) return { ok: true }
+        const notify = wasAuto !== next.auto || settings.model !== next.model
         settings = next
+        if (notify) {
+          // Only synchronize the visible mode and model across open windows.
+          void reg.events.emit("mode", { auto: next.auto, model: next.model }).catch(() => {})
+        }
         for (const state of states.values()) {
           cancel(state)
           if (wasAuto === settings.auto) {
